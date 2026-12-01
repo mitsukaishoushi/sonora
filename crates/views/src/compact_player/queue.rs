@@ -114,9 +114,8 @@ impl CompactPlayer {
             let entries = queue.upcoming().enumerate()
                 .skip(range.start).take(range.len())
                 .filter_map(|(index, track)| queue.uid(state::QueuePosition::Upcoming(index))
-                    .map(|uid| (track.clone(), uid.to_owned())))
-                .collect::<Vec<_>>();
-            entries.into_iter().enumerate().map(|(offset, (track, uid))| {
+                    .map(|uid| (track.clone(), uid.to_owned())));
+            entries.enumerate().map(|(offset, (track, uid))| {
                 let index = range.start + offset;
                 let playable = track.playable;
                 Card::new(("compact-queue-track", index), SharedString::from(track.name))

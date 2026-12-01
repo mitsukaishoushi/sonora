@@ -88,7 +88,7 @@ impl MiniPlayer {
             .or_else(|| parent.display(cx));
         let display_id = display.as_ref().map(|display| display.id());
         let edge = saved.map(|bounds| bounds.size.width)
-            .unwrap_or(cx.theme().metrics.cover * COVER_SCALE);
+            .unwrap_or_else(|| cx.theme().metrics.cover * COVER_SCALE);
         let mut bounds = saved.unwrap_or_else(|| Bounds::centered(display_id, size(edge, edge), cx));
         if let Some(display) = display {
             bounds = fitted(bounds, display.visible_bounds(), Pixels::ZERO, cx);
