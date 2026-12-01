@@ -1,7 +1,7 @@
 //! Windows companion-window operations missing from GPUI's portable window interface.
 //! Run these in a foreground task, outside a borrowed GPUI window update.
 
-use gpui::{Bounds, Pixels, Window, px};
+use gpui::{App, Bounds, Pixels, Window, px};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
@@ -9,7 +9,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, GetClientRect, GetCursorPos, GetWindowRect, HMENU, HWND_NOTOPMOST,
     HWND_TOPMOST, IsWindow, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MENU_ITEM_FLAGS,
     PostMessageW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow,
-    SetWindowPos, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_NULL,
+    SetWindowPos, ShowWindow, SW_SHOW, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_NULL,
 };
 use windows::core::PCWSTR;
 
@@ -60,6 +60,21 @@ pub(crate) fn handle(window: &Window) -> Option<isize> {
         RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
         _ => None,
     }
+}
+
+/// Present companions after GPUI finishes registering the new native window. Window placement
+/// alone can leave a Windows popup hidden; showing it here also lets visibility callbacks run
+/// after the input handler has released its App borrow.
+pub(crate) fn show(window: &Window, cx: &App) {
+    let Some(owner) = handle(window) else { return; };
+    cx.foreground_executor().spawn(async move {
+        let hwnd = HWND(owner as *mut _);
+        if !unsafe { IsWindow(Some(hwnd)) }.as_bool() { return; }
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_SHOW);
+            let _ = SetForegroundWindow(hwnd);
+        }
+    }).detach();
 }
 
 /// Applies client-area bounds, accounting for the invisible Windows frame on every move.

@@ -78,6 +78,8 @@ impl CompactPlayer {
             ..Default::default()
         }, move |window, cx| {
             apply(window, Some(bounds), Some(on_top), cx);
+            #[cfg(target_os = "windows")]
+            native::show(window, cx);
             window.on_window_should_close(cx, move |_, cx| {
                 restore(parent, cx);
                 true
