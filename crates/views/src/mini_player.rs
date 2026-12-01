@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{
     AnimationExt, AnyWindowHandle, App, Bounds, Context, Entity, FocusHandle, MouseButton, Render,
-    Pixels, ScrollWheelEvent, Subscription, point, px,
+    Pixels, ScrollEvent, Subscription, point, px,
     Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions,
     div, size,
 };
@@ -151,7 +151,7 @@ impl MiniPlayer {
         window.remove_window();
     }
 
-    fn turn_volume(&mut self, event: &ScrollWheelEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn turn_volume(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.menu_open { return; }
         let delta = event.delta.pixel_delta(window.line_height()).y;
         if delta == Pixels::ZERO { return; }
@@ -255,7 +255,7 @@ impl Render for MiniPlayer {
             .bg(theme.background)
             .text_color(theme.foreground)
             .font(font)
-            .on_scroll_wheel(cx.listener(Self::turn_volume))
+            .on_scroll(cx.listener(Self::turn_volume))
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 if this.hovered == *hovered {
                     return;

@@ -1,8 +1,8 @@
 {
   description = "A native, familiar music streaming client";
 
-  # CI builds the `stable` and `nightly` branches and every push to main for Linux and pushes the
-  # result here, so the package downloads instead of compiling.
+  # CI builds the `stable` and `nightly` branches and every push to main for Linux and Apple
+  # silicon macOS and pushes the result here, so the package downloads instead of compiling.
   nixConfig = {
     extra-substituters = [ "https://sonora.cachix.org" ];
     extra-trusted-public-keys = [
@@ -43,6 +43,31 @@
           fn pkgs
         );
 
+      # Soloist needs the Nix loader and audio libraries in both builds.
+      soloistRuntime =
+        pkgs:
+        lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+          SONORA_SOLOIST_LAUNCHER = pkgs.writeShellScript "sonora-soloist" ''
+            # Supply client.conf for Soloist's preflight when there are no host overrides.
+            if [[ $HOME && ! -v PIPEWIRE_CONFIG_DIR && ! -v PIPEWIRE_CONFIG_PREFIX && ! -v PIPEWIRE_CONFIG_NAME ]]; then
+              for config in "''${XDG_CONFIG_HOME:-$HOME/.config}"/pipewire/{client.conf,client.conf.d/*.conf} \
+                "$HOME"/.config/pipewire/{client.conf,client.conf.d/*.conf} \
+                /{etc,usr/share}/pipewire/{client.conf,client.conf.d/*.conf}; do
+                [[ -r $config ]] && break
+              done
+              [[ -r $config ]] || export PIPEWIRE_CONFIG_DIR=${pkgs.pipewire}/share/pipewire
+            fi
+            exec ${pkgs.stdenv.cc.bintools.dynamicLinker} \
+              --library-path ${
+                lib.makeLibraryPath [
+                  pkgs.stdenv.cc.cc.lib
+                  pkgs.pipewire
+                  pkgs.libpulseaudio
+                ]
+              } --argv0 "$1" "$@"
+          '';
+        };
+
       # Copies only what cargo reads out of a source tree. The result depends on file contents
       # alone, so a commit that touches only docs, CI or this file keeps the cached build.
       cargoSource =
@@ -52,21 +77,27 @@
           path = root;
           filter =
             path: _:
-            builtins.elem (lib.head (lib.splitString "/" (lib.removePrefix "${toString root}/" path))) [
+            let
+              relative = lib.removePrefix "${toString root}/" path;
+            in
+            builtins.elem (lib.head (lib.splitString "/" relative)) [
               ".cargo"
               "Cargo.toml"
               "Cargo.lock"
               "crates"
               "assets"
               "COPYING"
-              "THIRD-PARTY.md"
+            ]
+            || builtins.elem relative [
+              "docs"
+              "docs/THIRD-PARTY.md"
             ];
         };
 
-      # The nightly's version. Only the commit the nightly workflow tags `nightly` carries this
-      # file, and its presence makes the package a nightly build.
-      nightly = lib.optionalAttrs (builtins.pathExists ./nix/nightly.json) (
-        lib.importJSON ./nix/nightly.json
+      # The nightly's version. Only the commit the nightly workflow puts on the `nightly` branch
+      # carries this file, and its presence makes the package a nightly build.
+      nightly = lib.optionalAttrs (builtins.pathExists ./packaging/nix/nightly.json) (
+        lib.importJSON ./packaging/nix/nightly.json
       );
       toolchainChannel = (lib.importTOML ./rust-toolchain.toml).toolchain.channel;
     in
@@ -110,6 +141,19 @@
             ]
           );
 
+          # WebKit reads its font settings from org.gnome.desktop.interface, and a session without
+          # GNOME lists no schema for it. The defaults it falls back on mismeasure text, which on
+          # Google's sign-in page collapsed the whole layout into one narrow column.
+          gsettingsSchemas = lib.concatMapStringsSep ":" (
+            package: "${package}/share/gsettings-schemas/${package.name}"
+          ) (
+            with pkgs;
+            [
+              gsettings-desktop-schemas
+              gtk3
+            ]
+          );
+
           alsaPluginDirectory = pkgs.symlinkJoin {
             name = "sonora-alsa-plugins";
             paths = [
@@ -117,17 +161,6 @@
               "${pkgs.alsa-plugins}/lib/alsa-lib"
             ];
           };
-
-          # What Soloist loads besides glibc: libatomic when it starts, and PipeWire or PulseAudio
-          # once it opens a sound device.
-          soloistLibraries = lib.makeLibraryPath (
-            with pkgs;
-            [
-              stdenv.cc.cc.lib
-              pipewire
-              libpulseaudio
-            ]
-          );
 
           # The source build uses the toolchain the devShell and CI pin, not whatever rustc
           # nixpkgs carries that day.
@@ -144,22 +177,48 @@
             wrapProgram "$out/bin/sonora" \
               --set ALSA_PLUGIN_DIR ${alsaPluginDirectory} \
               --prefix GIO_EXTRA_MODULES : ${pkgs.glib-networking}/lib/gio/modules \
-              --prefix GST_PLUGIN_SYSTEM_PATH_1_0 : ${gstPluginPath}
+              --prefix GST_PLUGIN_SYSTEM_PATH_1_0 : ${gstPluginPath} \
+              --prefix XDG_DATA_DIRS : ${gsettingsSchemas}
           '';
 
           src = cargoSource ./.;
           cargoVersion = (lib.importTOML "${src}/Cargo.toml").workspace.package.version;
+
+          # gpui_apple's build script reads gpui's sources from `../gpui`, but a vendored git crate sits
+          # in `<name>-<version>`, so on macOS the path is pointed at the vendored gpui instead.
+          cargoVendorDir = craneLib.vendorCargoDeps {
+            inherit src;
+            overrideVendorGitCheckout =
+              packages: drv:
+              let
+                gpui = lib.findFirst (package: package.name == "gpui") null packages;
+              in
+              if pkgs.stdenv.hostPlatform.isDarwin && gpui != null then
+                drv.overrideAttrs (_: {
+                  postPatch = ''
+                    substituteInPlace crates/gpui_apple/build.rs \
+                      --replace-fail '"../gpui"' '"../gpui-${gpui.version}"'
+                  '';
+                })
+              else
+                drv;
+          };
 
           # What both the dependency build and the app build need to compile. Nothing in here may
           # depend on the app's own code or version, or every commit would rebuild the
           # dependencies too.
           commonArgs = {
             inherit src;
+            inherit cargoVendorDir;
             pname = "sonora";
             version = cargoVersion;
             strictDeps = true;
             doCheck = false;
-            cargoExtraArgs = "--locked --package sonora";
+            # The Nix Apple SDK has no Metal compiler, so on macOS gpui compiles its shaders at launch
+            # instead of reaching for Xcode at build time.
+            cargoExtraArgs =
+              "--locked --package sonora"
+              + lib.optionalString pkgs.stdenv.hostPlatform.isDarwin " --features runtime-shaders";
 
             nativeBuildInputs =
               with pkgs;
@@ -169,21 +228,6 @@
                 (lib.optionals stdenv.hostPlatform.isLinux [
                   makeWrapper
                   mold
-                ])
-                (lib.optionals stdenv.hostPlatform.isDarwin [
-                  (
-                    let
-                      pkgs' = import nixpkgs {
-                        inherit (stdenv.hostPlatform) system;
-                        config.allowUnfree = true;
-                      };
-                    in
-                    runCommandLocal "metal-shader-compiler" { } ''
-                      mkdir -p "$out/bin"
-                      ln -s ${pkgs'.darwin.xcode}/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/metal "$out/bin/metal"
-                      ln -s ${pkgs'.darwin.xcode}/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/metallib "$out/bin/metallib"
-                    ''
-                  )
                 ])
               ];
             buildInputs =
@@ -221,22 +265,17 @@
             }
           );
 
-          # Compiles the checked-out tree. At the `nightly` tag it takes the nightly's version, commit
+          # Compiles the checked-out tree. On the `nightly` branch it takes the nightly's version, commit
           # and update channel, which the app reads at compile time.
           sonora = craneLib.buildPackage (
             commonArgs
             // {
               inherit cargoArtifacts;
               version = nightly.version or cargoVersion;
+              nativeBuildInputs = commonArgs.nativeBuildInputs ++ [ pkgs.installShellFiles ];
 
-              # Soloist is Spotify's prebuilt binary and asks for a loader at /lib64, which NixOS
-              # has only with nix-ld. The app starts it through the store's loader with these
-              # instead.
               env =
-                lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
-                  SONORA_SOLOIST_LOADER = pkgs.stdenv.cc.bintools.dynamicLinker;
-                  SONORA_SOLOIST_LIBRARIES = soloistLibraries;
-                }
+                soloistRuntime pkgs
                 // lib.optionalAttrs (nightly ? version) {
                   SONORA_VERSION = nightly.version;
                   SONORA_CHANNEL = "nightly";
@@ -281,7 +320,7 @@
                     ''
                 }
                 install -Dm444 "$src/COPYING" "$LICENSE_DIR/LICENSE"
-                install -Dm444 "$src/THIRD-PARTY.md" "$LICENSE_DIR/THIRD-PARTY.md"
+                install -Dm444 "$src/docs/THIRD-PARTY.md" "$LICENSE_DIR/THIRD-PARTY.md"
                 install -Dm444 "$src/assets/fonts/LICENSE.txt" \
                   "$LICENSE_DIR/sonora/LICENSE.Inter"
                 for licence in "$src/assets/icons"/*/LICENSE; do
@@ -292,6 +331,12 @@
                 install -Dm444 "$src/assets/icons/LICENSE" \
                   "$LICENSE_DIR/icons/LICENSE"
 
+                ${lib.optionalString (pkgs.stdenv.buildPlatform.canExecute pkgs.stdenv.hostPlatform) ''
+                  installShellCompletion --cmd sonora \
+                    --bash <("$out/bin/sonora" completions bash) \
+                    --zsh <("$out/bin/sonora" completions zsh) \
+                    --fish <("$out/bin/sonora" completions fish)
+                ''}
                 runHook postInstall
               '';
 
@@ -368,6 +413,8 @@
 
             buildInputs = runtimeLibraries;
 
+            env = soloistRuntime pkgs;
+
             LD_LIBRARY_PATH = lib.makeLibraryPath runtimeLibraries;
 
             ALSA_PLUGIN_DIR =
@@ -430,7 +477,7 @@
         default =
           { pkgs, lib, ... }:
           {
-            imports = [ ./nix/home-manager.nix ];
+            imports = [ ./packaging/nix/home-manager.nix ];
             programs.sonora.package = lib.mkDefault self.packages.${pkgs.stdenv.hostPlatform.system}.default;
           };
         sonora = self.homeManagerModules.default;
@@ -442,7 +489,7 @@
         default =
           { pkgs, lib, ... }:
           {
-            imports = [ ./nix/nixos.nix ];
+            imports = [ ./packaging/nix/nixos.nix ];
             programs.sonora.package = lib.mkDefault self.packages.${pkgs.stdenv.hostPlatform.system}.default;
           };
         sonora = self.nixosModules.default;

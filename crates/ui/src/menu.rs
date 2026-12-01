@@ -4,10 +4,10 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    Anchor, AnyElement, AnyWindowHandle, App, Bounds, ClickEvent, Div, ElementId, Entity,
-    FocusHandle, Focusable as _, Global, Interactivity, MouseButton, MouseClickEvent,
-    MouseDownEvent, Pixels, Point, ScrollWheelEvent, SharedString, Size, Stateful, StyleRefinement,
-    Window, anchored, deferred, div, phi, point, px, svg,
+    AbsoluteLength, Anchor, AnyElement, AnyWindowHandle, App, Bounds, ClickEvent, DefiniteLength,
+    Div, ElementId, Entity, FocusHandle, Focusable as _, Global, Interactivity, Length,
+    MouseButton, MouseClickEvent, MouseDownEvent, Pixels, Point, ScrollEvent, SharedString, Size,
+    Stateful, StyleRefinement, Window, anchored, deferred, div, phi, point, px, svg,
 };
 
 use crate::Artwork;
@@ -44,6 +44,9 @@ const HOLD_REACH: f64 = 8.;
 const SAFE_X: Pixels = px(6.);
 const SAFE_Y: Pixels = px(12.);
 const NEAR: usize = Near::InnerBar as usize + 1;
+/// Paints a menu over a `Dropdown` panel, so a context menu opened from a field or from a row in
+/// the panel is never drawn under it.
+const PRIORITY: usize = 2;
 
 type Close = Rc<dyn Fn(&(), &mut Window, &mut App) + 'static>;
 type Action = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
@@ -294,13 +297,21 @@ impl MenuSearch {
         let own = self.input.read(cx).focus_handle(cx);
         let before = window.focused(cx).filter(|focus| *focus != own);
         *self.restore.borrow_mut() = Some(before);
-        window.focus(&own, cx);
+        // This runs while the frame draws, so focusing now would report two focused nodes to the
+        // accessibility tree. Focus after the frame instead, unless the menu has closed by then.
+        let restore = self.restore.clone();
+        window.defer(cx, move |window, cx| {
+            if restore.borrow().is_some() {
+                window.focus(&own, cx);
+            }
+        });
     }
 
     /// Empties the field and returns focus to where it was before `hold`. Without that, focus
     /// stays on a field that is no longer drawn and later actions reach no handler. Focus the
-    /// user already moved elsewhere stays where it is.
-    fn release(&self, window: &mut Window, cx: &mut App) {
+    /// user already moved elsewhere stays where it is. With `later` the focus moves once the frame
+    /// has drawn, for a release that runs while one draws.
+    fn release(&self, later: bool, window: &mut Window, cx: &mut App) {
         let Some(restore) = self.restore.borrow_mut().take() else {
             return;
         };
@@ -309,9 +320,11 @@ impl MenuSearch {
         if !self.input.read(cx).focus_handle(cx).is_focused(window) {
             return;
         }
-        match restore {
-            Some(focus) => window.focus(&focus, cx),
-            None => window.blur(cx),
+        match (restore, later) {
+            (Some(focus), false) => window.focus(&focus, cx),
+            (Some(focus), true) => crate::focus_after_frame(&focus, window, cx),
+            (None, false) => crate::release_focus(window, cx),
+            (None, true) => window.defer(cx, crate::release_focus),
         }
     }
 
@@ -607,7 +620,7 @@ impl Menu {
             name: None,
             dismiss: None,
             action: None,
-            priority: 1,
+            priority: PRIORITY,
             deferred: true,
             scrollbar: None,
             header: None,
@@ -777,7 +790,7 @@ impl RenderOnce for Menu {
             };
             match submenu.state.is_open() {
                 true => submenu.state.held.set(!inner.query(cx).is_empty()),
-                false => inner.release(window, cx),
+                false => inner.release(true, window, cx),
             }
             searches.push(inner.clone());
         }
@@ -1133,7 +1146,7 @@ impl RenderOnce for Menu {
                     .flex_col()
                     .overflow_y_scroll()
                     .track_scroll(scrollbar.read(cx).scroll())
-                    .on_scroll_wheel(move |event: &ScrollWheelEvent, window, cx| {
+                    .on_scroll(move |event: &ScrollEvent, window, cx| {
                         if event.delta.precise() {
                             return;
                         }
@@ -1153,6 +1166,7 @@ impl RenderOnce for Menu {
                 .children(rows)
                 .into_any_element(),
         };
+        let scrolls = scrollbar.is_some();
         let body = match scrollbar {
             Some(scrollbar) => div()
                 .relative()
@@ -1195,6 +1209,25 @@ impl RenderOnce for Menu {
         let width = overrides.size.width.take();
         let floor = overrides.min_size.width.take();
         let ceiling = overrides.max_size.height.take();
+        // A panel that scrolls never runs past the window. Under a trigger it may grow as far
+        // as the roomier side allows, since the anchor moves it above when it fits there better.
+        let room = trigger
+            .as_ref()
+            .and_then(Trigger::bounds)
+            .filter(|_| scrolls && beside.is_none())
+            .map(|bounds| {
+                let below = window.viewport_size().height - bounds.bottom() - WINDOW_MARGIN;
+                let above = bounds.top() - WINDOW_MARGIN;
+                below.max(above) - TRIGGER_GAP
+            });
+        let ceiling = match (ceiling, room) {
+            (
+                Some(Length::Definite(DefiniteLength::Absolute(AbsoluteLength::Pixels(fixed)))),
+                Some(room),
+            ) => Some(fixed.min(room).into()),
+            (None, Some(room)) => Some(room.into()),
+            (ceiling, _) => ceiling,
+        };
         let right = overrides.inset.left.is_none() && overrides.inset.right.is_some();
         let corner = match (right, above && trigger.is_none()) {
             (true, false) => Anchor::TopRight,
@@ -1242,8 +1275,10 @@ impl RenderOnce for Menu {
             .when_some(name, |this, name| this.aria_label(name))
             .flex()
             .flex_col()
-            // the menu sets its own leading, since one opened from a page header would otherwise
-            // take the header's tighter lines and draw shorter rows than everywhere else
+            // the menu sets its own type size and leading, since one opened from a large search
+            // field or a page header would otherwise take that text and draw bigger or shorter
+            // rows than everywhere else
+            .text_size(theme.text(crate::Text::Body))
             .line_height(phi())
             .p_1()
             .rounded(theme.radius)
@@ -1264,6 +1299,9 @@ impl RenderOnce for Menu {
                 })
             })
             .occlude()
+            // A press on the panel leaves the keyboard in the field it was in, so a context menu
+            // opened from a row in a field's dropdown does not put the dropdown away.
+            .capture_any_mouse_down(|_, window, cx| crate::input::keep_focus(window, cx))
             .child(body);
         if let Some(dismiss) = dismiss.clone().filter(|_| shielded) {
             arm(dismiss, cx);
@@ -1429,7 +1467,7 @@ fn grown(bounds: Bounds<Pixels>, x: Pixels, y: Pixels) -> Bounds<Pixels> {
 /// Hands focus back from every search in `searches`, before the menu holding them goes away.
 pub(crate) fn release(searches: &[MenuSearch], window: &mut Window, cx: &mut App) {
     for search in searches {
-        search.release(window, cx);
+        search.release(false, window, cx);
     }
 }
 

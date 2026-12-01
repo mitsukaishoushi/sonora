@@ -101,7 +101,11 @@ flatpak install --user https://sonorahq.github.io/sonora/sonora.flatpakref
 
 #### Snap
 
-Install from the [Snap Store](https://snapcraft.io/sonora): `sudo snap install sonora`.
+Install from the [Snap Store](https://snapcraft.io/sonora): 
+
+```sh
+sudo snap install sonora
+```
 
 #### AppImage
 
@@ -112,6 +116,12 @@ it:
 chmod +x sonora-*.AppImage
 ./sonora-*.AppImage
 ```
+
+#### Other distributions
+
+Some distributions package Sonora themselves. [Repology](https://repology.org/project/sonora/versions) lists them.
+
+[![Packaging status](https://repology.org/badge/vertical-allrepos/sonora.svg)](https://repology.org/project/sonora/versions)
 
 ### Nix
 
@@ -154,6 +164,14 @@ Configuration with NixOS or Home Manager is provided by the module under `progra
 
 ### Windows
 
+#### WinGet
+
+Install with [WinGet](https://github.com/microsoft/winget-cli), which comes with Windows 10 and 11:
+
+```powershell
+winget install SonoraHQ.Sonora
+```
+
 #### Installer
 
 Download and run the [installer](https://github.com/sonorahq/sonora/releases/latest/download/Sonora-Setup.exe),
@@ -166,7 +184,7 @@ Download the latest `windows-msvc.exe` for your architecture from [Releases](htt
 
 ### Nightly
 
-[Nightly builds](https://github.com/sonorahq/sonora/releases/tag/nightly) are available.
+[Nightly builds](https://github.com/sonorahq/sonora/releases/tag/nightly-build) are available.
 
 ```sh
 brew install --cask nolight132/tap/sonora-nightly
@@ -185,24 +203,24 @@ Discord is the primary one, but we do have a Matrix bridge.
 
 | Language | Translated | Coverage |
 | --- | --- | --- |
-| English (`en-US`) | 1343/1343 | 100% |
-| Deutsch (`de`) | 1106/1343 | 82% |
-| Español (`es`) | 1104/1343 | 82% |
-| Français (`fr`) | 1105/1343 | 82% |
-| Italiano (`it`) | 1104/1343 | 82% |
-| Bahasa Indonesia (`id`) | 1104/1343 | 82% |
-| 日本語 (`ja`) | 1104/1343 | 82% |
-| 한국어 (`ko`) | 1339/1343 | 100% |
-| Русский (`ru`) | 1214/1343 | 90% |
-| Українська (`uk`) | 1106/1343 | 82% |
-| Polski (`pl`) | 1106/1343 | 82% |
-| Čeština (`cs`) | 1104/1343 | 82% |
-| Português (Brasil) (`pt-BR`) | 1104/1343 | 82% |
-| Português (Portugal) (`pt-PT`) | 1104/1343 | 82% |
-| 简体中文 (`zh-CN`) | 1104/1343 | 82% |
-| Türkçe (`tr`) | 1104/1343 | 82% |
-| Shqip (`sq`) | 1104/1343 | 82% |
-| Tiếng Việt (`vi`) | 1339/1343 | 100% |
+| English (`en-US`) | 1425/1425 | 100% |
+| Deutsch (`de`) | 1017/1425 | 71% |
+| Español (`es`) | 1017/1425 | 71% |
+| Français (`fr`) | 1017/1425 | 71% |
+| Italiano (`it`) | 1406/1425 | 99% |
+| Bahasa Indonesia (`id`) | 1318/1425 | 92% |
+| 日本語 (`ja`) | 1015/1425 | 71% |
+| 한국어 (`ko`) | 1406/1425 | 99% |
+| Русский (`ru`) | 1139/1425 | 80% |
+| Українська (`uk`) | 1018/1425 | 71% |
+| Polski (`pl`) | 1018/1425 | 71% |
+| Čeština (`cs`) | 1015/1425 | 71% |
+| Português (Brasil) (`pt-BR`) | 1328/1425 | 93% |
+| Português (Portugal) (`pt-PT`) | 1015/1425 | 71% |
+| 简体中文 (`zh-CN`) | 1015/1425 | 71% |
+| Türkçe (`tr`) | 1324/1425 | 93% |
+| Shqip (`sq`) | 1015/1425 | 71% |
+| Tiếng Việt (`vi`) | 1236/1425 | 87% |
 
 <!-- i18n:end -->
 
@@ -230,10 +248,14 @@ Free code signing provided by [SignPath.io](https://signpath.io), certificate by
 [SignPath Foundation](https://signpath.org).
 
 The Windows executable and installer are built by GitHub Actions from this repository and signed
-through SignPath.
+through SignPath. The macOS app and disk image are built the same way, signed with Sonora's
+Developer ID certificate and notarized by Apple.
 
 - Reviewers: members of sonorahq
 - Approvers: [@nolight132](https://github.com/nolight132)
+
+What Sonora sends over the network, and to whom, is described in the
+[privacy policy](docs/PRIVACY.md).
 
 ## License
 
@@ -251,4 +273,4 @@ Open Font License 1.1) and four interchangeable icon sets:
 [Remix Icon](https://remixicon.com) 4.8.0 (Apache 2.0) and the
 [Solar](https://www.figma.com/community/file/1166831539721848736) Linear set
 (CC BY 4.0, by 480 Design). Each pack keeps its licence beside its files in
-`assets/icons`. `THIRD-PARTY.md` lists every bundled dependency.
+`assets/icons`. [`docs/THIRD-PARTY.md`](docs/THIRD-PARTY.md) lists every bundled dependency.

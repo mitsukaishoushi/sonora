@@ -28,6 +28,8 @@ pub struct Picker {
     tint: Option<Hsla>,
     /// The colour of the status dot over the trigger's icon, `None` for no dot.
     status: Option<Hsla>,
+    /// How far the trigger's icon is turned, in turns.
+    turn: f32,
     selected: bool,
     small: bool,
     /// Draws a labelled trigger without its outline, like the icon buttons around it.
@@ -38,7 +40,7 @@ pub struct Picker {
     disabled: bool,
     items: Vec<MenuItem>,
     menu: Option<Menu>,
-    /// How tall the menu grows before it scrolls, unbounded when `None`.
+    /// How tall the menu grows before it scrolls, as far as the window allows when `None`.
     scroll_after: Option<Pixels>,
     on_open: Option<Open>,
 }
@@ -60,6 +62,7 @@ impl Picker {
             above: false,
             tint: None,
             status: None,
+            turn: 0.,
             selected: false,
             small: true,
             ghost: false,
@@ -126,6 +129,13 @@ impl Picker {
         self
     }
 
+    /// Rotates the trigger's icon by `turn` of a full turn, for an owner that animates it with
+    /// `Spin`.
+    pub fn turned(mut self, turn: f32) -> Self {
+        self.turn = turn;
+        self
+    }
+
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
         self
@@ -187,8 +197,8 @@ impl Picker {
         self
     }
 
-    /// Caps the menu at `height` and scrolls what does not fit. Ignored when a whole `menu` is
-    /// given, which brings its own.
+    /// Caps the menu at `height` even where the window has room for more. The menu scrolls what
+    /// does not fit either way. Ignored when a whole `menu` is given, which brings its own.
     pub fn scroll_after(mut self, height: Pixels) -> Self {
         self.scroll_after = Some(height);
         self
@@ -214,6 +224,7 @@ impl RenderOnce for Picker {
             above,
             tint,
             status,
+            turn,
             selected,
             small,
             ghost,
@@ -257,22 +268,21 @@ impl RenderOnce for Picker {
             })
             .when_some(tint, Button::tint)
             .when_some(status, Button::status)
+            .turned(turn)
             .disabled(disabled);
 
+        // The menu always scrolls, so a long list stops at the window's edge rather than past it.
         let menu = menu.unwrap_or_else(|| {
-            let menu = Menu::new(SharedString::from(format!("{key}-menu"))).w(width);
-            match scroll_after {
-                Some(height) => {
-                    let view = window.current_view();
-                    let scrollbar = window.use_keyed_state(
-                        SharedString::from(format!("{key}-menu-scroll")),
-                        cx,
-                        |_, _| Scrollbar::inset().watching(view),
-                    );
-                    menu.max_h(height).scrollbar(scrollbar)
-                }
-                None => menu,
-            }
+            let view = window.current_view();
+            let scrollbar = window.use_keyed_state(
+                SharedString::from(format!("{key}-menu-scroll")),
+                cx,
+                |_, _| Scrollbar::inset().watching(view),
+            );
+            Menu::new(SharedString::from(format!("{key}-menu")))
+                .w(width)
+                .scrollbar(scrollbar)
+                .when_some(scroll_after, |menu, height| menu.max_h(height))
         });
         let menu = menu
             .items(items)

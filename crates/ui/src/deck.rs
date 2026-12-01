@@ -118,14 +118,6 @@ impl Styled for Deck {
     }
 }
 
-impl IntoElement for Deck {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for Deck {
     type RequestLayoutState = Option<Run>;
     type PrepaintState = Vec<AnyElement>;
@@ -202,10 +194,12 @@ impl Element for Deck {
             true => Viewport {
                 top: view.origin.x - lead,
                 height: view.size.width,
+                ..Viewport::default()
             },
             false => Viewport {
                 top: view.origin.y - lead,
                 height: view.size.height,
+                ..Viewport::default()
             },
         };
         let tops = tops(&self.rows, self.gap);
@@ -217,6 +211,7 @@ impl Element for Deck {
             Viewport {
                 top: viewport.top - reach,
                 height: viewport.height + reach * 2.,
+                ..Viewport::default()
             },
         );
 
@@ -369,6 +364,7 @@ mod tests {
             Viewport {
                 top: px(500.),
                 height: px(200.),
+                ..Viewport::default()
             },
         );
 
@@ -389,6 +385,7 @@ mod tests {
                 Viewport {
                     top: px(0.),
                     height: px(800.),
+                    ..Viewport::default()
                 }
             ),
             0..2
@@ -415,6 +412,7 @@ mod tests {
                 Viewport {
                     top: px(0.),
                     height: px(800.),
+                    ..Viewport::default()
                 }
             ),
             0..0

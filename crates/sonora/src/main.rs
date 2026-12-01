@@ -3,6 +3,7 @@
 mod actions;
 #[cfg(windows)]
 mod app_icon;
+#[macro_use]
 mod assets;
 mod console;
 #[cfg(windows)]
@@ -17,6 +18,8 @@ mod single;
 #[cfg(windows)]
 mod thumbbar;
 mod tray;
+#[cfg(windows)]
+mod window_title;
 #[cfg(target_os = "linux")]
 mod x11_icon;
 
@@ -86,14 +89,18 @@ fn main() -> ExitCode {
 
     let (sender, mut links) = tokio::sync::mpsc::unbounded_channel::<Vec<String>>();
     let (asked, mut commands) = tokio::sync::mpsc::unbounded_channel::<single::Asked>();
-    match single::claim(&args, sender.clone(), asked) {
-        single::Instance::First => {}
+    let _socket = match single::claim(&args, sender.clone(), asked) {
+        single::Instance::First(socket) => socket,
         single::Instance::Running => return ExitCode::SUCCESS,
         single::Instance::Failed => exit(1),
+    };
+    // Only the instance that owns the socket may replace Sonora, never a hand-off to one that runs.
+    if state::start_staged(!args.is_empty()) {
+        return ExitCode::SUCCESS;
     }
-    // reqwest is built without a crypto provider, and opensubsonic still compiles aws-lc-rs in
-    // beside ring, so rustls cannot pick one by itself. Every client uses ring from here on. A
-    // second install only means another crate got there first.
+    // reqwest is built without a crypto provider, so a client built before this line panics.
+    // Every client uses ring from here on. A second install only means another crate got there
+    // first.
     rustls::crypto::ring::default_provider()
         .install_default()
         .ok();
@@ -123,34 +130,42 @@ fn main() -> ExitCode {
         }
 
         let database = storage::Database::standard();
+        let spotify = Arc::new(
+            spotify::SpotifyProvider::from_env()
+                .with_browser_confirmation(|| i18n::t!("login-browser-confirmed").to_string()),
+        );
         let providers: Vec<Arc<dyn music::MusicProvider>> = vec![
-            Arc::new(music::spotify::SpotifyProvider::from_env()),
-            Arc::new(music::apple::AppleProvider::new()),
-            Arc::new(music::youtube::YouTubeProvider::new()),
-            Arc::new(music::subsonic::SubsonicProvider::new()),
-            Arc::new(music::jellyfin::JellyfinProvider::new()),
-            Arc::new(music::deezer::DeezerProvider::new()),
-            Arc::new(music::tidal::TidalProvider::new()),
+            Arc::new(youtube::YouTubeProvider::new()),
+            spotify.clone(),
+            Arc::new(apple::AppleProvider::new()),
+            Arc::new(subsonic::SubsonicProvider::new()),
+            Arc::new(jellyfin::JellyfinProvider::new()),
+            Arc::new(plex::PlexProvider::new()),
+            Arc::new(deezer::DeezerProvider::new()),
+            Arc::new(tidal::TidalProvider::new()),
         ];
-        let local_provider: Arc<dyn music::MusicProvider> =
-            Arc::new(music::local::LocalProvider::new(
-                dirs::cache_dir()
-                    .unwrap_or_else(std::env::temp_dir)
-                    .join("sonora"),
-                database.clone(),
-                storage::Cache::standard(),
-            ));
+        let local_provider: Arc<dyn music::MusicProvider> = Arc::new(local::LocalProvider::new(
+            dirs::cache_dir()
+                .unwrap_or_else(std::env::temp_dir)
+                .join("sonora"),
+            database.clone(),
+            storage::Cache::standard(),
+        ));
+        let lyrics_http = reqwest::Client::new();
         let lyrics: Vec<Arc<dyn LyricsProvider>> = vec![
-            Arc::new(music::local::LocalLyrics),
-            Arc::new(music::subsonic::SubsonicLyrics::new()),
-            Arc::new(music::jellyfin::JellyfinLyrics::new()),
-            Arc::new(music::spotify::SpotifyLyrics::from_env()),
-            Arc::new(music::youtube::YouTubeLyrics::new()),
-            Arc::new(music::binimum::Binimum::new()),
-            Arc::new(music::musixmatch::Musixmatch::new()),
-            Arc::new(music::lrclib::LrcLib::new()),
-            Arc::new(music::kugou::Kugou::new()),
-            Arc::new(music::netease::NetEase::new()),
+            Arc::new(local::LocalLyrics),
+            Arc::new(subsonic::SubsonicLyrics::new()),
+            Arc::new(jellyfin::JellyfinLyrics::new()),
+            Arc::new(plex::PlexLyrics::new()),
+            Arc::new(spotify.lyrics()),
+            Arc::new(youtube::YouTubeLyrics::new()),
+            Arc::new(lyric_sources::lrcred::LrcRed::new(lyrics_http.clone())),
+            Arc::new(lyric_sources::musixmatch::Musixmatch::new(
+                lyrics_http.clone(),
+            )),
+            Arc::new(lyric_sources::lrclib::LrcLib::new(lyrics_http.clone())),
+            Arc::new(lyric_sources::kugou::Kugou::new(lyrics_http.clone())),
+            Arc::new(lyric_sources::netease::NetEase::new(lyrics_http)),
         ];
         state::init(cx, io, database, providers, local_provider, lyrics);
         #[cfg(target_os = "windows")]
@@ -191,6 +206,7 @@ fn main() -> ExitCode {
                 .update(cx, |settings, cx| settings.set_system_theme(reported, cx));
         }
         ui::Theme::init(look, &overrides, cx);
+        ui::set_artwork_variants(spotify::SpotifyProvider::thumbnail_at, cx);
 
         let lingers = tray::install(show_window, toggle_window, cx);
         if lingers {
@@ -336,14 +352,32 @@ fn toggle_window(cx: &mut App) {
         .first()
         .and_then(|window| window.update(cx, |_, window, _| window.is_visible()).ok());
     match window_action(visible) {
-        WindowAction::Show => show_window(cx),
-        WindowAction::Hide => {
-            if let Some(window) = cx.windows().first() {
-                window
-                    .update(cx, |_, window, _| window.minimize_window())
-                    .ok();
-            }
-        }
+        WindowAction::Show => reveal_window(visible, cx),
+        WindowAction::Hide => hide_window(cx),
+    }
+}
+
+/// Brings the window back from the tray. Linux reopens a window that is there but hidden, since a
+/// Wayland compositor raises a window only for an activation token the tray never hands over.
+fn reveal_window(visible: Option<bool>, cx: &mut App) {
+    if cfg!(target_os = "linux") && visible == Some(false) {
+        hide_window(cx);
+    }
+    show_window(cx);
+}
+
+/// Linux closes the window into the tray, since a Wayland compositor may not minimize at all.
+#[cfg(target_os = "linux")]
+fn hide_window(cx: &mut App) {
+    actions::hide_to_tray(cx);
+}
+
+#[cfg(not(target_os = "linux"))]
+fn hide_window(cx: &mut App) {
+    if let Some(window) = cx.windows().first() {
+        window
+            .update(cx, |_, window, _| window.minimize_window())
+            .ok();
     }
 }
 
@@ -400,6 +434,8 @@ fn open_window(cx: &mut App) {
                 traffic_light_position: Some(traffic_lights),
             }),
             inactive_frame_interval: saver.interval(),
+            // Low Power Mode and power-saver profiles would otherwise cap every frame at 30 fps.
+            low_power_frame_interval: None,
             is_movable: true,
             is_resizable: true,
             app_owns_titlebar_drag: true,
@@ -425,6 +461,8 @@ fn open_window(cx: &mut App) {
                 app_icon::install(handle);
                 thumbbar::install(window.window_handle().window_id(), handle, cx);
             }
+            #[cfg(windows)]
+            window_title::install(window.window_handle(), cx);
             state::remember_window(window, cx);
             cx.new(|cx| Root::new(session, library, playback, queue, window, cx))
         },

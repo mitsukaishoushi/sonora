@@ -26,7 +26,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.98.1
+          toolchain: 1.100.0
           components: rustfmt, clippy
 
       - uses: Swatinem/rust-cache@v2
@@ -57,7 +57,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.98.1
+          toolchain: 1.100.0
           components: rustfmt
 
       - uses: Swatinem/rust-cache@v2
@@ -78,7 +78,7 @@ jobs:
           New-Item -ItemType Directory -Path dist -Force | Out-Null
           Copy-Item -LiteralPath target/release/sonora.exe -Destination dist/Sonora-MiniPlayer.exe
           Copy-Item -LiteralPath COPYING -Destination dist/LICENSE
-          Copy-Item -LiteralPath THIRD-PARTY.md -Destination dist/THIRD-PARTY.md
+          Copy-Item -LiteralPath docs/THIRD-PARTY.md -Destination dist/THIRD-PARTY.md
           Copy-Item -LiteralPath MINI-PLAYER.txt -Destination 'dist/Read me.txt'
           Set-Content -LiteralPath dist/SOURCE.txt -Value "Matching source code: https://github.com/$env:GITHUB_REPOSITORY/tree/$env:GITHUB_SHA"
 

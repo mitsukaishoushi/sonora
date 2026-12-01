@@ -8,7 +8,7 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{
     AnyWindowHandle, App, Bounds, Context, Entity, FocusHandle, FontWeight, MouseButton,
-    Pixels, Render, ScrollWheelEvent, SharedString, Size, Subscription, Window,
+    Pixels, Render, ScrollEvent, SharedString, Size, Subscription, Window,
     WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions,
     div, point, px, size, svg,
 };
@@ -113,7 +113,7 @@ impl CompactPlayer {
         window.remove_window();
     }
 
-    fn turn_volume(&mut self, event: &ScrollWheelEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn turn_volume(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.menu_open { return; }
         let delta = event.delta.pixel_delta(window.line_height()).y;
         if delta == Pixels::ZERO { return; }
@@ -358,7 +358,7 @@ impl Render for CompactPlayer {
             .pt(theme.metrics.pad * scale).justify_center().child(timeline);
         let player = div().flex().flex_col().p(pad).flex_none()
             .h((self.drawer.base.size.height - PIXEL * 2.).max(PIXEL)).w_full()
-            .on_scroll_wheel(cx.listener(Self::turn_volume))
+            .on_scroll(cx.listener(Self::turn_volume))
             .child(header).child(seeking).child(controls).into_any_element();
         let drawer = self.queue_panel(queue_mix, window, cx);
         let contents = match self.drawer.above {

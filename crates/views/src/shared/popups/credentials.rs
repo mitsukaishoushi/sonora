@@ -20,7 +20,7 @@ pub(crate) struct Credentials {
 impl Credentials {
     pub(crate) fn new(cx: &mut App) -> Self {
         let fields = Self {
-            server: cx.new(|cx| Input::new("login-server-hint", cx).name("login-server-label")),
+            server: cx.new(|cx| Input::new("login-server-hint", cx).name("common-server-address")),
             username: cx.new(|cx| Input::new("", cx).name("login-username-hint")),
             password: cx.new(|cx| Input::new("", cx).name("login-password-hint").masked()),
         };
@@ -50,14 +50,14 @@ impl Credentials {
         }
     }
 
-    /// The address, username and password typed for provider `slug`, or `None` while one of
+    /// The address, username and password typed for the account `slug`, or `None` while one of
     /// them is missing. A Jellyfin account may have no password, and leaving out both the
     /// username and the password signs in to Jellyfin by Quick Connect.
     pub(crate) fn filled(&self, slug: &str, cx: &App) -> Option<(String, String, String)> {
         let server = self.server.read(cx).text().to_string();
         let username = self.username.read(cx).text().to_string();
         let password = self.password.read(cx).text().to_string();
-        let jellyfin = slug == "jellyfin";
+        let jellyfin = music::credentials::kind(slug) == "jellyfin";
         let quick_connect = jellyfin && username.trim().is_empty() && password.is_empty();
         let missing = server.trim().is_empty()
             || (username.trim().is_empty() && !quick_connect)
@@ -136,7 +136,7 @@ impl RenderOnce for CredentialsPrompt {
             submit,
             cancel,
         } = self;
-        let jellyfin = provider == "jellyfin";
+        let jellyfin = music::credentials::kind(provider) == "jellyfin";
         let (title, detail) = match jellyfin {
             true => (t!("login-jellyfin-title"), t!("login-jellyfin-detail")),
             false => (t!("login-server-title"), t!("login-server-detail")),
@@ -193,7 +193,7 @@ impl RenderOnce for CredentialsPrompt {
             .close_button()
             .child(
                 Form::new("server-form")
-                    .field(Field::new(&fields.server, cx).label(t!("login-server-label")))
+                    .field(Field::new(&fields.server, cx).label(t!("common-server-address")))
                     .field(Field::new(&fields.username, cx).label(t!("login-username-hint")))
                     .field(Field::new(&fields.password, cx).label(t!("login-password-hint")))
                     .on_submit(move |_, window, cx| submitted(&(), window, cx))
