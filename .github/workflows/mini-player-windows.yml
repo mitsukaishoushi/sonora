@@ -1,4 +1,4 @@
-name: Mini player - Windows
+name: Mini player - Windows 0.51.0
 
 on:
   workflow_dispatch:
